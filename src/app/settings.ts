@@ -103,6 +103,22 @@ export class Settings {
     if (!entry) this.syncs.set(id, entry = this.host.health.claim(`sync:${id}`))
     return entry
   }
+  /**
+   * Releases the `sync:<id>` health entries, and their pending retries, of Sources that cannot synchronize any more.
+   * A Source whose policy section stops syncing (such as one whose sync target was just cleared) would otherwise keep
+   * reporting the failure of a sync nobody runs again.
+   */
+  private forgetStaleSyncs(): void {
+    const syncable = this.syncable()
+    for (const id of [...this.syncs.keys()]) {
+      if (syncable.includes(id)) continue
+      this.syncs.get(id)?.release()
+      this.syncs.delete(id)
+      const retry = this.retries.get(id)
+      if (retry) clearTimeout(retry.timer)
+      this.retries.delete(id)
+    }
+  }
   /** Returns the current validated settings from `Store`. */
   current(): SettingsValue { return this.host.store.settings() }
   /**
@@ -184,6 +200,7 @@ export class Settings {
       if (origin !== 'tool') sessions.notify(...settingsNotice(block, changedPaths(old, settings)))
       if (before !== after) engine.policyChanged(before, after, effects)
     })
+    this.forgetStaleSyncs()
     // Rewrite worker command shims immediately when `blockedCommands` changes.
     const blocked = settings.executor.blockedCommands
     const changed = blocked.join(' ') !== old.executor.blockedCommands.join(' ')

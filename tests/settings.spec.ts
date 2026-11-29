@@ -99,3 +99,23 @@ it('records nothing for a pause that changes nothing, refuses a sync while setup
   vi.mocked(Setup.prototype.configured).mockRestore()
   expect(() => settings.block('source:x')).toThrow(new UserError('unknownBlock', { block: 'source:x' }))
 })
+it('forgets the sync health of a Source whose sync target a save just cleared, and cancels its retry', async () => {
+  h = await startRuntime()
+  const { settings, store } = h.runtime
+  await vi.waitFor(() => expect(h!.runtime.health['sync:feishu']).toMatchObject({ state: 'ready' }))
+  await h.runtime.idle()
+  vi.mocked(Commands.prototype.lark).mockRejectedValueOnce(new Error('network down'))
+  await expect(settings.sync('feishu')).rejects.toThrow('network down')
+  expect(h.runtime.health['sync:feishu']).toMatchObject({ state: 'error', detail: expect.stringContaining('network down') })
+  const policy = store.settings().policy
+  const cleared = { ...policy, sources: { ...policy.sources, feishu: { ...policy.sources.feishu, syncChat: '' } } }
+  await settings.save('policy', cleared, store.blockRevision('policy'), 'panel')
+  expect(settings.syncable()).not.toContain('feishu')
+  // The panel renders any `sync:<id>` error, so the entry must be gone, not merely stale.
+  expect(h.runtime.health['sync:feishu']).toBeUndefined()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await vi.advanceTimersByTimeAsync(3_600_000)
+  } finally { vi.useRealTimers() }
+  expect(h.runtime.health['sync:feishu']).toBeUndefined()
+})
